@@ -453,7 +453,17 @@ func (s *slackChat) post(channel, ts, fallback string, blocks ...slack.Block) {
 // title says how the turn went, with the session id, which Slack's title does
 // not show.
 func (s *slackChat) status(th, id string, t *turn) {
-	title := "Working · " + calls(t.calls)
+	busy := s.b.busyCount()
+	busyTag := ""
+	if busy > 0 {
+		busyTag = " · " + strconv.Itoa(busy) + " other"
+		if busy == 1 {
+			busyTag += " session"
+		} else {
+			busyTag += " sessions"
+		}
+	}
+	title := "Working · " + calls(t.calls) + busyTag
 	if t.done {
 		// The agent session is ready for the next message.
 		s.setStatus(th, "active")
