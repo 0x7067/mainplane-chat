@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/mainplane-ai/mainplane/pkg/catalog"
@@ -200,5 +202,66 @@ func TestHistoryOverflow(t *testing.T) {
 		if got := historyOverflow(c.body, c.used); got != c.want {
 			t.Errorf("%s: historyOverflow = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestReaction(t *testing.T) {
+	for outcome, want := range map[string]string{"": done, "failed": failed, "stopped": failed, "continued": ""} {
+		if got := reaction(outcome); got != want {
+			t.Errorf("reaction(%q) = %q, want %q", outcome, got, want)
+		}
+	}
+}
+
+func TestMarks(t *testing.T) {
+	mark, carry := marks(nil, []string{"m1"}, "continued")
+	if len(mark) != 0 || !slices.Equal(carry, []string{"m1"}) {
+		t.Errorf("continued: mark %v carry %v, want none and [m1]", mark, carry)
+	}
+	mark, carry = marks(carry, []string{"m2"}, "")
+	if !slices.Equal(mark, []string{"m1", "m2"}) || carry != nil {
+		t.Errorf("done after a continuation: mark %v carry %v, want [m1 m2] and none", mark, carry)
+	}
+	if mark, _ := marks([]string{"m1"}, nil, "failed"); !slices.Equal(mark, []string{"m1"}) {
+		t.Errorf("failed after a continuation: mark %v, want [m1]", mark)
+	}
+}
+
+func TestFresh(t *testing.T) {
+	now := time.Date(2026, 11, 3, 11, 52, 0, 0, time.UTC)
+	if !fresh(now.Add(-30*time.Second), now) {
+		t.Error("an error 30 s old (the bot restarted meanwhile) must continue")
+	}
+	if fresh(now.Add(-31*time.Minute), now) {
+		t.Error("an error 31 min old, replayed after a restart, must not continue")
+	}
+}
+
+func TestConsoleStatus(t *testing.T) {
+	working := &turn{calls: 1, tasks: []task{{title: "run admin", status: "in_progress"}}}
+	if got := consoleStatus("s1", working); got != "status: Working · 1 call\n  in_progress run admin" {
+		t.Errorf("working = %q", got)
+	}
+	done := &turn{calls: 1, done: true, took: 19 * time.Second, used: -1, tasks: []task{{title: "run admin", status: "complete"}}}
+	if got := consoleStatus("s1", done); got != "status: Done · 1 call · 19s · s1\n  complete run admin" {
+		t.Errorf("done = %q", got)
+	}
+	var out strings.Builder
+	c := &console{out: &out}
+	c.status(consoleThread, "s1", &turn{done: true, took: time.Second, used: -1})
+	if out.Len() != 0 {
+		t.Errorf("a turn with no calls printed %q; Slack posts no status for it", out.String())
+	}
+}
+
+func TestLogLines(t *testing.T) {
+	got := logLines("a35d9dea", []statefile.Worker{{Name: "admin"}, {Name: "gone"}, {Name: "inventory-lj69443nvl"}},
+		map[string]string{"admin": "/Users/pedrostestm4/.mainplane", "inventory-lj69443nvl": "/Users/pedrostest/.mainplane"})
+	want := []string{"/Users/pedrostestm4/.mainplane/logs/a35d9dea.log on admin", "/Users/pedrostest/.mainplane/logs/a35d9dea.log on inventory-lj69443nvl"}
+	if !slices.Equal(got, want) {
+		t.Errorf("logLines = %v, want %v", got, want)
+	}
+	if continued(continuePrefix+"a35d9dea. Retrieve key context from it as you go. Its log: "+want[0]+".") != "a35d9dea" {
+		t.Error("continued no longer reads the session id from a message that names its log")
 	}
 }
